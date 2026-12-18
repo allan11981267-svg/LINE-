@@ -252,8 +252,34 @@ def get_window_class(hwnd: int) -> str:
     return buf.value
 
 
+_IGNORED_CLASS_PREFIXES = (
+    "shadow_",
+    "MSCTFIME",
+    "IME",
+    "Static",
+)
+_IGNORED_CLASS_SUBSTRINGS = (
+    "ToolTip",
+    "TrayIcon",
+    "ScreenChange",
+    "Popup",
+)
+
+
+def _is_helper_window(class_name: str, title: str) -> bool:
+    for prefix in _IGNORED_CLASS_PREFIXES:
+        if class_name.startswith(prefix):
+            return True
+    for sub in _IGNORED_CLASS_SUBSTRINGS:
+        if sub in class_name:
+            return True
+    if title in ("QTrayIconMessageWindow", "LineWebViewPool", "MSCTFIME UI", "Default IME"):
+        return True
+    return False
+
+
 def enum_line_windows(include_invisible: bool = False) -> List[WindowInfo]:
-    """Return top-level windows belonging to LINE.exe."""
+    """Return real top-level LINE main/chat windows (including minimized ones)."""
     results: List[WindowInfo] = []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -270,18 +296,22 @@ def enum_line_windows(include_invisible: bool = False) -> List[WindowInfo]:
         if exe.lower() != "line.exe":
             return True
 
+        title = get_window_title(hwnd)
+        cls = get_window_class(hwnd)
+        if _is_helper_window(cls, title):
+            return True
+
         rect = get_window_rect(hwnd)
         if not rect:
             return True
 
+        iconic = bool(user32.IsIconic(hwnd))
         width = rect[2] - rect[0]
         height = rect[3] - rect[1]
-        # Filter out tiny helper / tooltip windows
-        if width < 220 or height < 220:
+        # Keep minimized (iconic) LINE windows even though their rect is (-32000, -32000)
+        if not iconic and (width < 220 or height < 220):
             return True
 
-        title = get_window_title(hwnd)
-        cls = get_window_class(hwnd)
         results.append(
             WindowInfo(
                 hwnd=hwnd,
@@ -371,7 +401,8 @@ def focus_window(hwnd: int) -> bool:
     if not user32.IsWindow(hwnd):
         return False
 
-    if user32.IsIconic(hwnd):
+    was_iconic = bool(user32.IsIconic(hwnd))
+    if was_iconic:
         user32.ShowWindow(hwnd, SW_RESTORE)
     else:
         user32.ShowWindow(hwnd, SW_SHOW)
@@ -396,12 +427,21 @@ def focus_window(hwnd: int) -> bool:
         user32.BringWindowToTop(hwnd)
         ok = bool(user32.SetForegroundWindow(hwnd))
         user32.SetFocus(hwnd)
-        return ok
     finally:
         if attached_target:
             user32.AttachThreadInput(cur_tid, target_tid, False)
         if attached_fg:
             user32.AttachThreadInput(cur_tid, fg_tid, False)
+
+    # Wait until minimized window finishes animating back onto screen
+    if was_iconic:
+        deadline = time.time() + 1.2
+        while time.time() < deadline:
+            rect = get_window_rect(hwnd)
+            if rect and rect[0] > -10000 and (rect[2] - rect[0]) >= 220:
+                break
+            time.sleep(0.05)
+    return ok
 
 
 def get_cursor_pos() -> Tuple[int, int]:

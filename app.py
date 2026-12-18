@@ -69,6 +69,8 @@ class CalibrationDialog(tk.Toplevel):
         self._poll_job: Optional[str] = None
         self._status_labels: dict[str, tk.Label] = {}
         self._capture_btns: dict[str, tk.Button] = {}
+        self._rows_container: Optional[tk.Frame] = None
+        self._footer_frame: Optional[tk.Frame] = None
 
         self._build_ui()
         self._refresh_statuses()
@@ -84,6 +86,28 @@ class CalibrationDialog(tk.Toplevel):
         x = max(0, (sw - w) // 2)
         y = max(0, (sh - h) // 2)
         self.geometry(f"{w}x{h}+{x}+{y}")
+
+    def _dock_for_capture(self) -> None:
+        """Shrink dialog to a slim bar at bottom-center so LINE is completely unobstructed."""
+        if self._rows_container:
+            self._rows_container.pack_forget()
+        if self._footer_frame:
+            self._footer_frame.pack_forget()
+        self.update_idletasks()
+        sw = self.winfo_screenwidth()
+        sh = self.winfo_screenheight()
+        w = min(680, int(sw * 0.85))
+        h = max(self.winfo_reqheight() + 12, 135)
+        x = max(0, (sw - w) // 2)
+        y = max(0, sh - h - 60)
+        self.geometry(f"{w}x{h}+{x}+{y}")
+
+    def _restore_from_capture(self) -> None:
+        if self._rows_container:
+            self._rows_container.pack(fill="both", expand=True)
+        if self._footer_frame:
+            self._footer_frame.pack(fill="x", pady=(12, 0))
+        self._fit_window()
 
     def _build_ui(self) -> None:
         header = tk.Frame(self, bg=LINE_GREEN, padx=16, pady=12)
@@ -123,9 +147,12 @@ class CalibrationDialog(tk.Toplevel):
         )
         self.banner.pack(fill="x", pady=(0, 10))
 
+        self._rows_container = tk.Frame(body, bg=BG_COLOR)
+        self._rows_container.pack(fill="both", expand=True)
+
         for key, title, desc in self.ITEMS:
             row = tk.Frame(
-                body,
+                self._rows_container,
                 bg=CARD_BG,
                 highlightbackground=BORDER_COLOR,
                 highlightthickness=1,
@@ -186,6 +213,7 @@ class CalibrationDialog(tk.Toplevel):
 
         footer = tk.Frame(body, bg=BG_COLOR)
         footer.pack(fill="x", pady=(12, 0))
+        self._footer_frame = footer
 
         tk.Button(
             footer,
@@ -269,6 +297,11 @@ class CalibrationDialog(tk.Toplevel):
             f"【正在捕捉：{label}】\n"
             f"請把滑鼠移到 LINE 的「{label}」上，按下鍵盤 [F8] 鎖定位置（按 [ESC] 取消）。"
         )
+        self._dock_for_capture()
+        # Automatically restore/bring LINE to the foreground so user can hover right over it
+        win = w32.find_line_main_window()
+        if win:
+            w32.focus_window(win.hwnd)
         self._schedule_poll()
 
     def _stop_capture(self) -> None:
@@ -278,6 +311,7 @@ class CalibrationDialog(tk.Toplevel):
             self._poll_job = None
         for b in self._capture_btns.values():
             b.configure(state="normal", bg=LINE_GREEN)
+        self._restore_from_capture()
 
     def _schedule_poll(self) -> None:
         self._poll_job = self.after(45, self._poll_keys)
@@ -307,15 +341,31 @@ class CalibrationDialog(tk.Toplevel):
         if w32.is_key_pressed(w32.VK_F8):
             key = self._capturing_key
             # Wait briefly for F8 release
-            time.sleep(0.15)
-            target_win = under_win or w32.find_line_main_window()
-            if not target_win:
+            time.sleep(0.18)
+
+            # Reject if cursor is still hovering over this calibration bar itself
+            dlg_x = self.winfo_rootx()
+            dlg_y = self.winfo_rooty()
+            if (
+                dlg_x <= x <= dlg_x + self.winfo_width()
+                and dlg_y <= y <= dlg_y + self.winfo_height()
+            ):
                 self.banner.configure(bg="#FEE2E2", fg=DANGER_RED)
                 self.banner_var.set(
-                    "偵測不到開啟中的 LINE 視窗！請先打開 LINE 視窗，再把滑鼠移到按鈕上按 [F8]。"
+                    "滑鼠還在精靈視窗上！請先將滑鼠移到 LINE 視窗的目標按鈕上，再按 [F8]。"
                 )
                 self._schedule_poll()
                 return
+
+            if not under_win:
+                self.banner.configure(bg="#FEE2E2", fg=DANGER_RED)
+                self.banner_var.set(
+                    "滑鼠目前不在 LINE 視窗內！請先打開 LINE 並將滑鼠移到按鈕上，再按 [F8]。"
+                )
+                self._schedule_poll()
+                return
+
+            target_win = under_win
 
             call_xy = None
             if key == "voice_call_confirm":

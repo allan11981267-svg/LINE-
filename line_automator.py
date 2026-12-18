@@ -186,6 +186,16 @@ def execute_line_call(
     if mode in (MODE_SEARCH, MODE_POPUP_CHAT) and not contact_name.strip():
         return False, "請先輸入聯絡人名稱。"
 
+    if mode == MODE_SEARCH:
+        s_pt = config.get_point("search_box")
+        r_pt = config.get_point("first_result")
+        if s_pt and r_pt and r_pt.dy <= s_pt.dy + 15:
+            return (
+                False,
+                "「1. 搜尋框」與「2. 第一筆搜尋結果」座標異常（第一筆結果應該在搜尋框下方）。\n"
+                "為避免誤撥給上一個聊天對象，請先重新校準 1 和 2！",
+            )
+
     if cancel_event.is_set():
         return False, "已取消執行。"
 

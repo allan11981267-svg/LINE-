@@ -33,6 +33,11 @@ class AppConfig:
     recent_contacts: List[str] = field(default_factory=list)
     need_voice_confirm: bool = True
     need_start_confirm: bool = True
+    redial_enabled: bool = False
+    redial_interval_min: float = 1.0
+    redial_ring_timeout_sec: int = 60
+    redial_max_count: int = 0  # 0 = unlimited until stopped/answered
+    auto_hangup_on_timeout: bool = False
     step_delay_sec: float = 0.8
     search_wait_sec: float = 1.2
     points: Dict[str, Dict[str, object]] = field(default_factory=dict)
@@ -88,6 +93,11 @@ class AppConfig:
             cfg.recent_contacts = list(data.get("recent_contacts", []))
             cfg.need_voice_confirm = bool(data.get("need_voice_confirm", True))
             cfg.need_start_confirm = bool(data.get("need_start_confirm", True))
+            cfg.redial_enabled = bool(data.get("redial_enabled", False))
+            cfg.redial_interval_min = float(data.get("redial_interval_min", 1.0))
+            cfg.redial_ring_timeout_sec = int(data.get("redial_ring_timeout_sec", 60))
+            cfg.redial_max_count = int(data.get("redial_max_count", 0))
+            cfg.auto_hangup_on_timeout = bool(data.get("auto_hangup_on_timeout", False))
             cfg.step_delay_sec = float(data.get("step_delay_sec", 0.8))
             cfg.search_wait_sec = float(data.get("search_wait_sec", 1.2))
             points = data.get("points", {})
@@ -312,3 +322,81 @@ def execute_line_call(
     if dry_run:
         return True, "乾跑預覽完成！請確認滑鼠停留位置是否對準電話圖示。"
     return True, f"已點擊通話按鈕（對象：{contact_name or '目前聊天室'}）！"
+
+
+def monitor_line_call_window(
+    before_hwnds: set[int],
+    ring_timeout_sec: int,
+    auto_hangup: bool,
+    cancel_event: threading.Event,
+    log: Callable[[str], None],
+    on_tick: Optional[Callable[[int, str], None]] = None,
+) -> str:
+    """Monitor LINE's newly opened call window after dialing.
+
+    Returns one of:
+      - "canceled": user canceled
+      - "ended_unanswered": call window closed (unanswered auto-hangup or rejected)
+      - "ended_timeout_hangup": reached timeout and closed call window automatically
+      - "answered_active": call window stayed open past timeout+grace (likely answered)
+      - "no_call_window": no separate call window detected; waited ring_timeout_sec
+    """
+    ring_timeout_sec = max(10, int(ring_timeout_sec))
+
+    # 1. Wait up to 5 seconds for a new LINE call window to appear
+    call_hwnd: Optional[int] = None
+    detect_deadline = time.time() + 5.0
+    while time.time() < detect_deadline:
+        if cancel_event.is_set():
+            return "canceled"
+        new_hwnds = w32.get_line_window_hwnds() - before_hwnds
+        if new_hwnds:
+            call_hwnd = next(iter(new_hwnds))
+            log(f"已偵測到 LINE 通話視窗，開始監控響鈴狀態（最多 {ring_timeout_sec} 秒）...")
+            break
+        time.sleep(0.25)
+
+    start_ts = time.time()
+
+    # 2. If no separate call window was detected, wait ring_timeout_sec before cooldown
+    if call_hwnd is None:
+        log(f"未偵測到獨立通話視窗，將等待 {ring_timeout_sec} 秒後進入重撥冷卻...")
+        while True:
+            if cancel_event.is_set():
+                return "canceled"
+            elapsed = int(time.time() - start_ts)
+            rem = max(0, ring_timeout_sec - elapsed)
+            if on_tick:
+                on_tick(rem, f"等待通話結束 ({rem} 秒後進入重撥冷卻)")
+            if elapsed >= ring_timeout_sec:
+                return "no_call_window"
+            time.sleep(0.25)
+
+    # 3. Monitor the detected LINE call window
+    # Give LINE an extra 15s grace buffer when auto_hangup is False so LINE's ~60s timeout can finish
+    max_wait = ring_timeout_sec if auto_hangup else ring_timeout_sec + 15
+    while True:
+        if cancel_event.is_set():
+            return "canceled"
+
+        elapsed = int(time.time() - start_ts)
+        if not w32.is_window_open(call_hwnd):
+            log(f"偵測到 LINE 通話視窗已關閉（經過 {elapsed} 秒，未接掛斷或已結束）。")
+            return "ended_unanswered"
+
+        rem = max(0, max_wait - elapsed)
+        if on_tick:
+            mode_txt = "逾時將自動掛斷" if auto_hangup else "等待未接自動掛斷"
+            on_tick(rem, f"通話響鈴監控中（已過 {elapsed} 秒｜{mode_txt}）")
+
+        if elapsed >= max_wait:
+            if auto_hangup:
+                log(f"已達 {ring_timeout_sec} 秒仍未掛斷，正在自動關閉 LINE 通話視窗...")
+                w32.close_window(call_hwnd)
+                _sleep_cancelable(1.2, cancel_event)
+                return "ended_timeout_hangup"
+            log(f"通話視窗持續超過 {max_wait} 秒（判定對方已接聽），自動停止後續重撥。")
+            return "answered_active"
+
+        time.sleep(0.3)
+

@@ -436,6 +436,7 @@ class LineAutoCallerApp:
         self._is_scheduled = False
         self._is_dialing = False
         self._pre_alert_fired = False
+        self._attempt_num = 1
         self._cancel_event = threading.Event()
         self._countdown_job: Optional[str] = None
 
@@ -454,10 +455,24 @@ class LineAutoCallerApp:
         self.voice_confirm_var = tk.BooleanVar(value=self.config.need_voice_confirm)
         self.start_confirm_var = tk.BooleanVar(value=self.config.need_start_confirm)
 
+        # Continuous redial Tk Variables
+        self.redial_enabled_var = tk.BooleanVar(value=self.config.redial_enabled)
+        interval_str = (
+            str(int(self.config.redial_interval_min))
+            if float(self.config.redial_interval_min).is_integer()
+            else str(self.config.redial_interval_min)
+        )
+        self.redial_interval_var = tk.StringVar(value=interval_str)
+        self.redial_timeout_var = tk.StringVar(value=str(self.config.redial_ring_timeout_sec))
+        self.redial_max_var = tk.StringVar(value=str(self.config.redial_max_count))
+        self.auto_hangup_var = tk.BooleanVar(value=self.config.auto_hangup_on_timeout)
+        self._redial_inputs: list[tk.Widget] = []
+
         self._build_ui()
         self._on_mode_changed()
         self._on_schedule_type_changed()
         self._on_dry_run_changed()
+        self._on_redial_toggled()
         self.refresh_calibration_badge()
         self._fit_window()
         self._poll_line_status()
@@ -485,7 +500,7 @@ class LineAutoCallerApp:
         style.configure("TCombobox", padding=4, font=(FONT_FAMILY, 10))
 
         # --- Header ---
-        header = tk.Frame(self.root, bg=LINE_GREEN, padx=18, pady=14)
+        header = tk.Frame(self.root, bg=LINE_GREEN, padx=18, pady=10)
         header.pack(fill="x")
 
         title_row = tk.Frame(header, bg=LINE_GREEN)
@@ -518,7 +533,7 @@ class LineAutoCallerApp:
         ).pack(anchor="w", pady=(3, 0))
 
         # --- Main container ---
-        container = tk.Frame(self.root, bg=BG_COLOR, padx=16, pady=12)
+        container = tk.Frame(self.root, bg=BG_COLOR, padx=14, pady=8)
         container.pack(fill="both", expand=True)
 
         # Card 1: Target Contact & Mode
@@ -573,8 +588,8 @@ class LineAutoCallerApp:
         )
         self.mode_hint_lbl.pack(anchor="w", pady=(5, 0))
 
-        # Card 2: Time Schedule
-        card2 = self._make_card(container, "2. 預約時間")
+        # Card 2: Time Schedule & Continuous Redial
+        card2 = self._make_card(container, "2. 預約時間與持續重撥")
 
         sched_tab = tk.Frame(card2, bg=CARD_BG)
         sched_tab.pack(fill="x", pady=(0, 8))
@@ -601,8 +616,11 @@ class LineAutoCallerApp:
             command=self._on_schedule_type_changed,
         ).pack(side="left")
 
+        sched_body = tk.Frame(card2, bg=CARD_BG)
+        sched_body.pack(fill="x")
+
         # Delay frame
-        self.delay_frame = tk.Frame(card2, bg=CARD_BG)
+        self.delay_frame = tk.Frame(sched_body, bg=CARD_BG)
         self.delay_frame.pack(fill="x")
 
         delay_inputs = tk.Frame(self.delay_frame, bg=CARD_BG)
@@ -655,7 +673,7 @@ class LineAutoCallerApp:
             ).pack(side="left", padx=2)
 
         # Clock frame
-        self.clock_frame = tk.Frame(card2, bg=CARD_BG)
+        self.clock_frame = tk.Frame(sched_body, bg=CARD_BG)
         tk.Label(
             self.clock_frame, text="撥打時間：", font=(FONT_FAMILY, 10), bg=CARD_BG, fg=TEXT_PRIMARY
         ).pack(side="left")
@@ -689,6 +707,79 @@ class LineAutoCallerApp:
             fg=TEXT_SECONDARY,
             bg=CARD_BG,
         ).pack(side="left", padx=(8, 0))
+
+        # --- Continuous Redial Controls ---
+        tk.Frame(card2, bg=BORDER_COLOR, height=1).pack(fill="x", pady=(10, 8))
+
+        tk.Checkbutton(
+            card2,
+            text="啟用持續重撥（未接聽自動掛斷後，過指定時間持續自動再撥）",
+            variable=self.redial_enabled_var,
+            font=(FONT_FAMILY, 9, "bold"),
+            fg=TEXT_PRIMARY,
+            bg=CARD_BG,
+            activebackground=CARD_BG,
+            command=self._on_redial_toggled,
+        ).pack(anchor="w")
+
+        redial_row = tk.Frame(card2, bg=CARD_BG)
+        redial_row.pack(fill="x", pady=(4, 0), padx=(18, 0))
+
+        tk.Label(
+            redial_row, text="未接等待", font=(FONT_FAMILY, 9), bg=CARD_BG, fg=TEXT_SECONDARY
+        ).pack(side="left")
+        timeout_entry = tk.Entry(
+            redial_row,
+            textvariable=self.redial_timeout_var,
+            width=4,
+            font=(FONT_FAMILY, 9, "bold"),
+            justify="center",
+            relief="solid",
+            bd=1,
+        )
+        timeout_entry.pack(side="left", padx=4)
+        tk.Label(
+            redial_row, text="秒｜掛斷後過", font=(FONT_FAMILY, 9), bg=CARD_BG, fg=TEXT_SECONDARY
+        ).pack(side="left")
+        interval_entry = tk.Entry(
+            redial_row,
+            textvariable=self.redial_interval_var,
+            width=4,
+            font=(FONT_FAMILY, 9, "bold"),
+            justify="center",
+            relief="solid",
+            bd=1,
+        )
+        interval_entry.pack(side="left", padx=4)
+        tk.Label(
+            redial_row, text="分鐘再撥｜最多", font=(FONT_FAMILY, 9), bg=CARD_BG, fg=TEXT_SECONDARY
+        ).pack(side="left")
+        max_entry = tk.Entry(
+            redial_row,
+            textvariable=self.redial_max_var,
+            width=4,
+            font=(FONT_FAMILY, 9, "bold"),
+            justify="center",
+            relief="solid",
+            bd=1,
+        )
+        max_entry.pack(side="left", padx=4)
+        tk.Label(
+            redial_row, text="次（0＝無限）", font=(FONT_FAMILY, 8), bg=CARD_BG, fg=TEXT_SECONDARY
+        ).pack(side="left")
+
+        hangup_cb = tk.Checkbutton(
+            card2,
+            text="超過等待秒數仍未掛斷時強制關閉通話視窗再重撥（不勾則視同對方已接聽並停止）",
+            variable=self.auto_hangup_var,
+            font=(FONT_FAMILY, 8),
+            fg=TEXT_SECONDARY,
+            bg=CARD_BG,
+            activebackground=CARD_BG,
+            command=self._save_redial_settings_silent,
+        )
+        hangup_cb.pack(anchor="w", padx=(18, 0), pady=(3, 0))
+        self._redial_inputs = [timeout_entry, interval_entry, max_entry, hangup_cb]
 
         # Card 3: Countdown & Actions
         card3 = self._make_card(container, "3. 倒數計時與控制")
@@ -837,7 +928,7 @@ class LineAutoCallerApp:
 
         self.log_text = tk.Text(
             log_frame,
-            height=4,
+            height=3,
             font=(FONT_FAMILY, 8),
             bg="#0F172A",
             fg="#E2E8F0",
@@ -855,17 +946,17 @@ class LineAutoCallerApp:
             bg=CARD_BG,
             highlightbackground=BORDER_COLOR,
             highlightthickness=1,
-            padx=14,
-            pady=10,
+            padx=12,
+            pady=7,
         )
-        outer.pack(fill="x", pady=(0, 8))
+        outer.pack(fill="x", pady=(0, 6))
         tk.Label(
             outer,
             text=title,
             font=(FONT_FAMILY, 10, "bold"),
             fg=TEXT_PRIMARY,
             bg=CARD_BG,
-        ).pack(anchor="w", pady=(0, 6))
+        ).pack(anchor="w", pady=(0, 4))
         return outer
 
     def append_log(self, message: str) -> None:
@@ -932,6 +1023,54 @@ class LineAutoCallerApp:
             self.test_btn.configure(text="預覽對位", bg="#334155")
         else:
             self.test_btn.configure(text="立即撥號", bg="#0284C7")
+
+    def _on_redial_toggled(self) -> None:
+        enabled = self.redial_enabled_var.get()
+        state = "normal" if enabled else "disabled"
+        for w in self._redial_inputs:
+            w.configure(state=state)
+        self._save_redial_settings_silent()
+
+    def _save_redial_settings_silent(self) -> None:
+        self.config.redial_enabled = self.redial_enabled_var.get()
+        self.config.auto_hangup_on_timeout = self.auto_hangup_var.get()
+        try:
+            self.config.redial_interval_min = max(0.05, float(self.redial_interval_var.get().strip() or "1"))
+        except ValueError:
+            pass
+        try:
+            self.config.redial_ring_timeout_sec = max(10, int(float(self.redial_timeout_var.get().strip() or "60")))
+        except ValueError:
+            pass
+        try:
+            self.config.redial_max_count = max(0, int(self.redial_max_var.get().strip() or "0"))
+        except ValueError:
+            pass
+        self.config.save()
+
+    def _validate_redial_settings(self) -> bool:
+        if not self.redial_enabled_var.get():
+            self._save_redial_settings_silent()
+            return True
+        try:
+            timeout_sec = int(float(self.redial_timeout_var.get().strip()))
+            interval_min = float(self.redial_interval_var.get().strip())
+            max_cnt = int(self.redial_max_var.get().strip())
+            if timeout_sec < 10 or interval_min <= 0 or max_cnt < 0:
+                raise ValueError
+        except ValueError:
+            messagebox.showerror(
+                "重撥參數錯誤",
+                "請輸入正確的持續重撥數字：\n・未接等待至少 10 秒\n・重撥間隔需大於 0 分鐘\n・最多次數請填 0（無限）或正整數",
+            )
+            return False
+        self.config.redial_enabled = True
+        self.config.redial_ring_timeout_sec = timeout_sec
+        self.config.redial_interval_min = interval_min
+        self.config.redial_max_count = max_cnt
+        self.config.auto_hangup_on_timeout = self.auto_hangup_var.get()
+        self.config.save()
+        return True
 
     def _set_quick_minutes(self, minutes: int) -> None:
         self.schedule_type_var.set("delay")
@@ -1012,11 +1151,14 @@ class LineAutoCallerApp:
             return
         if not self._validate_before_run():
             return
+        if not self._validate_redial_settings():
+            return
 
         target = self._compute_target_time()
         if not target:
             return
 
+        self._attempt_num = 1
         self._target_time = target
         self._is_scheduled = True
         self._pre_alert_fired = False
@@ -1030,11 +1172,15 @@ class LineAutoCallerApp:
             else self.contact_var.get().strip()
         )
         time_str = target.strftime("%Y-%m-%d %H:%M:%S")
+        redial_note = ""
+        if self.config.redial_enabled:
+            max_txt = "無限次" if self.config.redial_max_count == 0 else f"最多 {self.config.redial_max_count} 次"
+            redial_note = f"（未接每 {self.config.redial_interval_min:g} 分重撥，{max_txt}）"
         self.target_info_lbl.configure(
-            text=f"預計於 {target.strftime('%H:%M:%S')} 撥打給「{contact_label}」",
+            text=f"預計於 {target.strftime('%H:%M:%S')} 撥打給「{contact_label}」{redial_note}",
             fg=LINE_GREEN,
         )
-        self.append_log(f"已啟動預約：將於 {time_str} 自動撥打給「{contact_label}」。")
+        self.append_log(f"已啟動預約：將於 {time_str} 自動撥打給「{contact_label}」{redial_note}。")
         self._tick_countdown()
 
     def _tick_countdown(self) -> None:
@@ -1045,7 +1191,10 @@ class LineAutoCallerApp:
         if remaining <= 0:
             self._is_scheduled = False
             self.countdown_lbl.configure(text="00:00:00", fg=LINE_GREEN)
-            self.target_info_lbl.configure(text="時間到！正在執行 LINE 自動撥號...", fg=LINE_GREEN)
+            attempt_txt = f"第 {self._attempt_num} 次" if self.config.redial_enabled else ""
+            self.target_info_lbl.configure(
+                text=f"時間到！正在執行 LINE {attempt_txt}自動撥號...", fg=LINE_GREEN
+            )
             self.root.attributes("-topmost", False)
             self._launch_dial_thread(dry_run=False)
             return
@@ -1078,31 +1227,42 @@ class LineAutoCallerApp:
             return
         if not self._validate_before_run():
             return
+        if not self._validate_redial_settings():
+            return
 
         dry_run = self.dry_run_var.get()
         if not dry_run:
+            extra = (
+                f"\n（且已勾選持續重撥：未接掛斷後每 {self.config.redial_interval_min:g} 分鐘自動再撥）"
+                if self.config.redial_enabled
+                else ""
+            )
             ok = messagebox.askyesno(
-                "確認實際撥號測試",
-                "您已取消勾選「乾跑預覽」，按下確定後將立刻真的透過 LINE 撥出電話！確定要繼續嗎？",
+                "確認實際撥號",
+                f"您已取消勾選「乾跑預覽」，按下確定後將立刻透過 LINE 撥出電話！{extra}\n確定要繼續嗎？",
             )
             if not ok:
                 return
 
+        self._attempt_num = 1
         self._cancel_event.clear()
         self._set_running_ui(True)
         self.target_info_lbl.configure(
-            text="正在執行「乾跑預覽」..." if dry_run else "正在執行立即撥號測試...",
+            text="正在執行「乾跑預覽」..." if dry_run else "正在執行立即撥號...",
             fg="#2563EB",
         )
-        self.append_log("開始立即測試（乾跑預覽）..." if dry_run else "開始立即實際撥號測試...")
+        self.append_log("開始立即測試（乾跑預覽）..." if dry_run else "開始立即實際撥號...")
         self._launch_dial_thread(dry_run=dry_run)
 
     def _launch_dial_thread(self, dry_run: bool) -> None:
         self._is_dialing = True
         mode = self.mode_var.get()
         contact = self.contact_var.get().strip()
+        attempt_num = self._attempt_num
+        redial_enabled = (not dry_run) and self.config.redial_enabled
 
         def worker() -> None:
+            before_hwnds = w32.get_line_window_hwnds() if redial_enabled else set()
             ok, msg = la.execute_line_call(
                 config=self.config,
                 contact_name=contact,
@@ -1111,9 +1271,73 @@ class LineAutoCallerApp:
                 log=self.append_log,
                 cancel_event=self._cancel_event,
             )
-            self.root.after(0, lambda: self._on_dial_finished(ok, msg, dry_run))
+            if not ok or not redial_enabled or self._cancel_event.is_set():
+                self.root.after(0, lambda: self._on_dial_finished(ok, msg, dry_run))
+                return
+
+            # Continuous redial: monitor ringing / hang-up
+            self.append_log(f"第 {attempt_num} 次撥號已送出，開始監控通話狀態...")
+
+            def on_tick(rem_sec: int, status_text: str) -> None:
+                m, s = divmod(max(0, rem_sec), 60)
+                self.root.after(
+                    0,
+                    lambda: (
+                        self.countdown_lbl.configure(text=f"00:{m:02d}:{s:02d}", fg="#2563EB"),
+                        self.target_info_lbl.configure(
+                            text=f"第 {attempt_num} 次撥號｜{status_text}", fg="#2563EB"
+                        ),
+                    ),
+                )
+
+            outcome = la.monitor_line_call_window(
+                before_hwnds=before_hwnds,
+                ring_timeout_sec=self.config.redial_ring_timeout_sec,
+                auto_hangup=self.config.auto_hangup_on_timeout,
+                cancel_event=self._cancel_event,
+                log=self.append_log,
+                on_tick=on_tick,
+            )
+            self.root.after(0, lambda: self._handle_redial_outcome(outcome, attempt_num))
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _handle_redial_outcome(self, outcome: str, finished_attempt: int) -> None:
+        self._is_dialing = False
+        if outcome == "canceled" or self._cancel_event.is_set():
+            return
+
+        if outcome == "answered_active":
+            self._on_dial_finished(True, f"第 {finished_attempt} 次通話已接聽，自動停止後續重撥！", False)
+            return
+
+        max_cnt = self.config.redial_max_count
+        if max_cnt > 0 and finished_attempt >= max_cnt:
+            self._on_dial_finished(True, f"已完成全部 {max_cnt} 次撥號嘗試，停止重撥。", False)
+            return
+
+        # Schedule next redial after cooldown interval
+        self._attempt_num = finished_attempt + 1
+        cooldown_sec = max(5.0, self.config.redial_interval_min * 60.0)
+        next_target = datetime.datetime.now() + datetime.timedelta(seconds=cooldown_sec)
+        self._target_time = next_target
+        self._is_scheduled = True
+        self._pre_alert_fired = False
+
+        max_label = f"/{max_cnt}" if max_cnt > 0 else "（無限）"
+        reason_map = {
+            "ended_unanswered": "未接已掛斷",
+            "ended_timeout_hangup": "逾時已自動掛斷",
+            "no_call_window": "等待逾時",
+        }
+        reason = reason_map.get(outcome, "通話結束")
+        info = (
+            f"第 {finished_attempt} 次{reason}，將於 {next_target.strftime('%H:%M:%S')} "
+            f"進行第 {self._attempt_num}{max_label} 次重撥"
+        )
+        self.target_info_lbl.configure(text=info, fg=WARN_AMBER)
+        self.append_log(f"{info}（可隨時按「停止重撥」取消）。")
+        self._tick_countdown()
 
     def _on_dial_finished(self, ok: bool, msg: str, dry_run: bool) -> None:
         self._is_dialing = False
@@ -1152,7 +1376,9 @@ class LineAutoCallerApp:
         if running:
             self.start_btn.configure(state="disabled", bg="#94A3B8", cursor="arrow")
             self.test_btn.configure(state="disabled", bg="#94A3B8", cursor="arrow")
+            cancel_txt = "停止重撥" if self.config.redial_enabled else "取消預約"
             self.cancel_btn.configure(
+                text=cancel_txt,
                 state="normal",
                 bg=DANGER_RED,
                 fg="white",
@@ -1165,7 +1391,11 @@ class LineAutoCallerApp:
             self.test_btn.configure(state="normal", cursor="hand2")
             self._on_dry_run_changed()
             self.cancel_btn.configure(
-                state="disabled", bg="#F1F5F9", fg="#94A3B8", cursor="arrow"
+                text="取消預約",
+                state="disabled",
+                bg="#F1F5F9",
+                fg="#94A3B8",
+                cursor="arrow",
             )
 
     def _on_app_close(self) -> None:

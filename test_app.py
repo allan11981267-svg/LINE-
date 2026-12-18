@@ -54,12 +54,22 @@ class TestLineAutoCaller(unittest.TestCase):
             path = os.path.join(tmp, "config.json")
             cfg = la.AppConfig()
             cfg.add_recent_contact("測試好友")
+            cfg.redial_enabled = True
+            cfg.redial_interval_min = 1.0
+            cfg.redial_ring_timeout_sec = 60
+            cfg.redial_max_count = 3
+            cfg.auto_hangup_on_timeout = True
             cfg.set_point("call_button", la.RelativePoint(120, 45, "top_right"))
             cfg.save(path)
 
             loaded = la.AppConfig.load(path)
             self.assertEqual(loaded.last_contact, "測試好友")
             self.assertEqual(loaded.recent_contacts, ["測試好友"])
+            self.assertTrue(loaded.redial_enabled)
+            self.assertEqual(loaded.redial_interval_min, 1.0)
+            self.assertEqual(loaded.redial_ring_timeout_sec, 60)
+            self.assertEqual(loaded.redial_max_count, 3)
+            self.assertTrue(loaded.auto_hangup_on_timeout)
             pt = loaded.get_point("call_button")
             self.assertIsNotNone(pt)
             assert pt is not None

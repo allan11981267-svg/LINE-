@@ -38,6 +38,9 @@ MOUSEEVENTF_ABSOLUTE = 0x8000
 
 KEYEVENTF_KEYUP = 0x0002
 
+# Window messages
+WM_CLOSE = 0x0010
+
 # Virtual key codes
 VK_BACK = 0x08
 VK_RETURN = 0x0D
@@ -182,6 +185,8 @@ user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
 user32.SetCursorPos.restype = wintypes.BOOL
 user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
 user32.GetAsyncKeyState.restype = wintypes.SHORT
+user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.PostMessageW.restype = wintypes.BOOL
 kernel32.GetCurrentThreadId.argtypes = []
 kernel32.GetCurrentThreadId.restype = wintypes.DWORD
 
@@ -575,3 +580,21 @@ def beep_alert() -> None:
         winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
     except Exception:
         pass
+
+
+def get_line_window_hwnds() -> set[int]:
+    """Return a set of currently visible LINE window handles."""
+    return {w.hwnd for w in enum_line_windows(include_invisible=False)}
+
+
+def is_window_open(hwnd: int) -> bool:
+    """Return True if the given window handle still exists and is visible."""
+    return bool(user32.IsWindow(hwnd) and user32.IsWindowVisible(hwnd))
+
+
+def close_window(hwnd: int) -> bool:
+    """Request a window to close politely via WM_CLOSE."""
+    if not user32.IsWindow(hwnd):
+        return False
+    return bool(user32.PostMessageW(hwnd, WM_CLOSE, 0, 0))
+

@@ -309,7 +309,7 @@ def enum_line_windows(include_invisible: bool = False) -> List[WindowInfo]:
         width = rect[2] - rect[0]
         height = rect[3] - rect[1]
         # Keep minimized (iconic) LINE windows even though their rect is (-32000, -32000)
-        if not iconic and (width < 220 or height < 220):
+        if not iconic and (width < 180 or height < 120):
             return True
 
         results.append(

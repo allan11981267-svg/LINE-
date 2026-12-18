@@ -52,8 +52,13 @@ class CalibrationDialog(tk.Toplevel):
         ),
         (
             "voice_call_confirm",
-            "4. 「語音通話」確認按鈕",
-            "手動點開電話圖示，滑鼠停在跳出的「語音通話 / 開始通話」按鈕上",
+            "4. 「語音通話」選單按鈕",
+            "點完捕捉後，去 LINE 點一下 📞 電話圖示，滑鼠移到跳出的「語音通話」上按 F8",
+        ),
+        (
+            "start_call_confirm",
+            "5. 最後「開始通話」確認按鈕（若會跳確認視窗）",
+            "點完捕捉後，在 LINE 點 📞→「語音通話」，滑鼠移到綠色「開始通話／通話」按鈕按 F8",
         ),
     ]
 
@@ -447,10 +452,12 @@ class LineAutoCallerApp:
 
         self.dry_run_var = tk.BooleanVar(value=True)
         self.voice_confirm_var = tk.BooleanVar(value=self.config.need_voice_confirm)
+        self.start_confirm_var = tk.BooleanVar(value=self.config.need_start_confirm)
 
         self._build_ui()
         self._on_mode_changed()
         self._on_schedule_type_changed()
+        self._on_dry_run_changed()
         self.refresh_calibration_badge()
         self._fit_window()
         self._poll_line_status()
@@ -738,7 +745,7 @@ class LineAutoCallerApp:
 
         self.test_btn = tk.Button(
             btn_row,
-            text="立即測試",
+            text="預覽對位",
             font=(FONT_FAMILY, 10, "bold"),
             bg="#334155",
             fg="white",
@@ -747,7 +754,7 @@ class LineAutoCallerApp:
             relief="flat",
             cursor="hand2",
             pady=9,
-            width=10,
+            width=12,
             command=self.run_test_now,
         )
         self.test_btn.pack(side="left")
@@ -756,12 +763,13 @@ class LineAutoCallerApp:
         opt_row.pack(fill="x", pady=(8, 0))
         tk.Checkbutton(
             opt_row,
-            text="測試時啟用「乾跑預覽」（只移動滑鼠檢查對位，不真的打電話）",
+            text="測試按鈕改為「乾跑預覽」（打勾＝只移滑鼠不撥出；取消打勾＝立即真的撥打）",
             variable=self.dry_run_var,
             font=(FONT_FAMILY, 8),
             fg=TEXT_SECONDARY,
             bg=CARD_BG,
             activebackground=CARD_BG,
+            command=self._on_dry_run_changed,
         ).pack(anchor="w")
 
         # Card 4: Calibration
@@ -796,7 +804,7 @@ class LineAutoCallerApp:
 
         tk.Checkbutton(
             card4,
-            text="點完電話圖示後，需要再點一次跳出的「語音通話」按鈕（一般 1 對 1 聊天請勾選）",
+            text="點完電話圖示後，需要再點一次跳出的「語音通話」選單（一般 1 對 1 聊天請勾選）",
             variable=self.voice_confirm_var,
             font=(FONT_FAMILY, 8),
             fg=TEXT_SECONDARY,
@@ -804,6 +812,17 @@ class LineAutoCallerApp:
             activebackground=CARD_BG,
             command=self._on_voice_confirm_changed,
         ).pack(anchor="w", pady=(6, 0))
+
+        tk.Checkbutton(
+            card4,
+            text="點完「語音通話」後，自動確認最後的「開始通話」彈窗（未校準第 5 項時自動按 Enter）",
+            variable=self.start_confirm_var,
+            font=(FONT_FAMILY, 8),
+            fg=TEXT_SECONDARY,
+            bg=CARD_BG,
+            activebackground=CARD_BG,
+            command=self._on_start_confirm_changed,
+        ).pack(anchor="w", pady=(2, 0))
 
         # Card 5: Log
         log_frame = tk.Frame(container, bg=BG_COLOR)
@@ -903,6 +922,16 @@ class LineAutoCallerApp:
         self.config.need_voice_confirm = self.voice_confirm_var.get()
         self.config.save()
         self.refresh_calibration_badge()
+
+    def _on_start_confirm_changed(self) -> None:
+        self.config.need_start_confirm = self.start_confirm_var.get()
+        self.config.save()
+
+    def _on_dry_run_changed(self) -> None:
+        if self.dry_run_var.get():
+            self.test_btn.configure(text="預覽對位", bg="#334155")
+        else:
+            self.test_btn.configure(text="立即撥號", bg="#0284C7")
 
     def _set_quick_minutes(self, minutes: int) -> None:
         self.schedule_type_var.set("delay")
@@ -1133,7 +1162,8 @@ class LineAutoCallerApp:
             )
         else:
             self.start_btn.configure(state="normal", bg=LINE_GREEN, cursor="hand2")
-            self.test_btn.configure(state="normal", bg="#334155", cursor="hand2")
+            self.test_btn.configure(state="normal", cursor="hand2")
+            self._on_dry_run_changed()
             self.cancel_btn.configure(
                 state="disabled", bg="#F1F5F9", fg="#94A3B8", cursor="arrow"
             )

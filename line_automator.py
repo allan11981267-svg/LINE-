@@ -32,6 +32,7 @@ class AppConfig:
     last_contact: str = ""
     recent_contacts: List[str] = field(default_factory=list)
     need_voice_confirm: bool = True
+    need_start_confirm: bool = True
     step_delay_sec: float = 0.8
     search_wait_sec: float = 1.2
     points: Dict[str, Dict[str, object]] = field(default_factory=dict)
@@ -86,6 +87,7 @@ class AppConfig:
             cfg.last_contact = data.get("last_contact", "")
             cfg.recent_contacts = list(data.get("recent_contacts", []))
             cfg.need_voice_confirm = bool(data.get("need_voice_confirm", True))
+            cfg.need_start_confirm = bool(data.get("need_start_confirm", True))
             cfg.step_delay_sec = float(data.get("step_delay_sec", 0.8))
             cfg.search_wait_sec = float(data.get("search_wait_sec", 1.2))
             points = data.get("points", {})
@@ -100,7 +102,8 @@ POINT_LABELS: Dict[str, str] = {
     "search_box": "搜尋框",
     "first_result": "第一筆搜尋結果",
     "call_button": "聊天室電話圖示",
-    "voice_call_confirm": "「語音通話」確認按鈕",
+    "voice_call_confirm": "「語音通話」選單按鈕",
+    "start_call_confirm": "最後「開始通話／通話」確認按鈕",
 }
 
 
@@ -112,7 +115,7 @@ def compute_relative_point(
 ) -> RelativePoint:
     """Convert absolute screen coordinate into a window-relative offset."""
     x, y = screen_xy
-    left, top, right, _bottom = win_rect
+    left, top, right, bottom = win_rect
 
     if key in ("search_box", "first_result"):
         return RelativePoint(dx=x - left, dy=y - top, anchor="top_left")
@@ -126,6 +129,10 @@ def compute_relative_point(
                 anchor="rel_call",
             )
         return RelativePoint(dx=right - x, dy=y - top, anchor="top_right")
+    if key == "start_call_confirm":
+        cx = (left + right) // 2
+        cy = (top + bottom) // 2
+        return RelativePoint(dx=x - cx, dy=y - cy, anchor="center")
     return RelativePoint(dx=x - left, dy=y - top, anchor="top_left")
 
 
@@ -135,13 +142,17 @@ def resolve_screen_point(
     call_screen_xy: Optional[Tuple[int, int]] = None,
 ) -> Tuple[int, int]:
     """Convert a stored RelativePoint back to current physical screen coordinates."""
-    left, top, right, _bottom = win_rect
+    left, top, right, bottom = win_rect
     if pt.anchor == "top_left":
         return (left + pt.dx, top + pt.dy)
     if pt.anchor == "top_right":
         return (right - pt.dx, top + pt.dy)
     if pt.anchor == "rel_call" and call_screen_xy is not None:
         return (call_screen_xy[0] + pt.dx, call_screen_xy[1] + pt.dy)
+    if pt.anchor == "center":
+        cx = (left + right) // 2
+        cy = (top + bottom) // 2
+        return (cx + pt.dx, cy + pt.dy)
     return (left + pt.dx, top + pt.dy)
 
 
@@ -252,19 +263,41 @@ def execute_line_call(
         if _sleep_cancelable(step_delay, cancel_event):
             return False, "已取消執行。"
 
-    # 4. Optional second click: Voice call confirmation button
+    # 4. Optional second click: Voice call dropdown option
     if config.need_voice_confirm:
         confirm_pt = config.get_point("voice_call_confirm")
         assert confirm_pt is not None
         vx, vy = resolve_screen_point(confirm_pt, rect, call_screen_xy=(cx, cy))
         if dry_run:
-            log(f"[乾跑預覽] 移動至「語音通話」確認按鈕 ({vx}, {vy})，不實際撥出。")
+            log(f"[乾跑預覽] 移動至「語音通話」選單按鈕 ({vx}, {vy})，不實際撥出。")
             w32.smooth_move_cursor(vx, vy, duration=0.35)
             return True, "乾跑預覽完成！請確認滑鼠停留位置是否對準 LINE 按鈕。"
         else:
-            log(f"點擊「語音通話」確認按鈕 ({vx}, {vy})...")
+            log(f"點擊「語音通話」選單按鈕 ({vx}, {vy})...")
             w32.click_at(vx, vy)
-            return True, f"已完成自動撥號流程（對象：{contact_name or '目前聊天室'}）！"
+            if _sleep_cancelable(max(step_delay, 0.9), cancel_event):
+                return False, "已取消執行。"
+
+    # 5. Optional third click / Enter: Final "開始通話 / 通話" confirmation dialog
+    if not dry_run and config.need_start_confirm:
+        start_pt = config.get_point("start_call_confirm")
+        if start_pt is not None:
+            # Prefer a newly popped-up foreground LINE confirmation window if present
+            fg_hwnd = w32.user32.GetForegroundWindow()
+            fg_rect = w32.get_window_rect(fg_hwnd) if fg_hwnd else None
+            use_rect = rect
+            if fg_hwnd and fg_hwnd != target_win.hwnd and fg_rect:
+                fg_w = fg_rect[2] - fg_rect[0]
+                fg_h = fg_rect[3] - fg_rect[1]
+                if fg_w >= 180 and fg_h >= 120:
+                    use_rect = fg_rect
+            fx, fy = resolve_screen_point(start_pt, use_rect)
+            log(f"點擊最後「開始通話」確認按鈕 ({fx}, {fy})...")
+            w32.click_at(fx, fy)
+        else:
+            log("自動送出 Enter 鍵確認開始通話...")
+            w32.send_key_tap(w32.VK_RETURN)
+        return True, f"已完成自動撥號流程（對象：{contact_name or '目前聊天室'}）！"
 
     if dry_run:
         return True, "乾跑預覽完成！請確認滑鼠停留位置是否對準電話圖示。"

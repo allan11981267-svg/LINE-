@@ -62,9 +62,8 @@ class CalibrationDialog(tk.Toplevel):
         self.app = parent
         self.title("校準 LINE 按鈕位置（相對於 LINE 視窗）")
         self.configure(bg=BG_COLOR)
-        self.resizable(False, False)
+        self.resizable(True, True)
         self.attributes("-topmost", True)
-        self.geometry("560x500")
 
         self._capturing_key: Optional[str] = None
         self._poll_job: Optional[str] = None
@@ -73,7 +72,18 @@ class CalibrationDialog(tk.Toplevel):
 
         self._build_ui()
         self._refresh_statuses()
+        self._fit_window()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _fit_window(self) -> None:
+        self.update_idletasks()
+        sw = self.winfo_screenwidth()
+        sh = self.winfo_screenheight()
+        w = min(max(self.winfo_reqwidth() + 24, 620), int(sw * 0.9))
+        h = min(self.winfo_reqheight() + 20, int(sh * 0.88))
+        x = max(0, (sw - w) // 2)
+        y = max(0, (sh - h) // 2)
+        self.geometry(f"{w}x{h}+{x}+{y}")
 
     def _build_ui(self) -> None:
         header = tk.Frame(self, bg=LINE_GREEN, padx=16, pady=12)
@@ -363,8 +373,6 @@ class LineAutoCallerApp:
         self.root = root
         self.root.title("LINE 預約撥號小工具")
         self.root.configure(bg=BG_COLOR)
-        self.root.geometry("540x790")
-        self.root.minsize(500, 720)
 
         self.config = la.AppConfig.load()
 
@@ -394,10 +402,22 @@ class LineAutoCallerApp:
         self._on_mode_changed()
         self._on_schedule_type_changed()
         self.refresh_calibration_badge()
+        self._fit_window()
         self._poll_line_status()
         self.append_log("工具已啟動。首次使用請先點擊「校準 LINE 按鈕位置」。")
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_app_close)
+
+    def _fit_window(self) -> None:
+        self.root.update_idletasks()
+        sw = self.root.winfo_screenwidth()
+        sh = self.root.winfo_screenheight()
+        w = min(max(self.root.winfo_reqwidth() + 24, 620), int(sw * 0.9))
+        h = min(self.root.winfo_reqheight() + 20, int(sh * 0.9))
+        x = max(0, (sw - w) // 2)
+        y = max(0, (sh - h) // 2)
+        self.root.geometry(f"{w}x{h}+{x}+{y}")
+        self.root.minsize(min(w, 560), min(h, 640))
 
     def _build_ui(self) -> None:
         style = ttk.Style()
@@ -619,7 +639,7 @@ class LineAutoCallerApp:
         self.countdown_lbl = tk.Label(
             card3,
             text="00:00:00",
-            font=("Consolas", 32, "bold"),
+            font=("Consolas", 26, "bold"),
             fg=TEXT_PRIMARY,
             bg=CARD_BG,
         )
@@ -748,7 +768,7 @@ class LineAutoCallerApp:
 
         self.log_text = tk.Text(
             log_frame,
-            height=6,
+            height=4,
             font=(FONT_FAMILY, 8),
             bg="#0F172A",
             fg="#E2E8F0",

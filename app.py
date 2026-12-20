@@ -6,6 +6,8 @@ Pure Python standard library (tkinter + ctypes Win32 API), zero external depende
 from __future__ import annotations
 
 import datetime
+import os
+import sys
 import threading
 import time
 import tkinter as tk
@@ -428,6 +430,7 @@ class LineAutoCallerApp:
         self.root = root
         self.root.title("LINE 預約撥號小工具")
         self.root.configure(bg=BG_COLOR)
+        self._apply_icon()
 
         self.config = la.AppConfig.load()
 
@@ -479,6 +482,15 @@ class LineAutoCallerApp:
         self.append_log("工具已啟動。首次使用請先點擊「校準 LINE 按鈕位置」。")
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_app_close)
+
+    def _apply_icon(self) -> None:
+        base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+        icon_path = os.path.join(base, "app_icon.ico")
+        if os.path.isfile(icon_path):
+            try:
+                self.root.iconbitmap(icon_path)
+            except Exception:
+                pass
 
     def _fit_window(self) -> None:
         self.root.update_idletasks()
